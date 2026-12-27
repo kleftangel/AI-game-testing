@@ -54,6 +54,8 @@ button:focus-visible{outline:3px solid var(--goo);outline-offset:3px}
 #steer i{position:absolute;left:0;right:0;top:22px;height:56px;border-radius:28px;background:#17130fb0;border:3px solid #fff6e6cc}
 #steer i::before,#steer i::after{content:"";position:absolute;top:50%;width:13px;height:13px;margin-top:-6px;border:solid var(--ink);border-width:4px 0 0 4px;transform:rotate(-45deg)}#steer i::before{left:20px}#steer i::after{right:20px;transform:rotate(135deg)}
 #steer b{position:absolute;left:50%;top:14px;width:72px;height:72px;margin-left:-36px;border-radius:50%;background:var(--ink);box-shadow:0 2px 10px #0008;transition:transform .12s}#steer.on b{background:var(--hot);transition:none}
+#tour{position:fixed;inset:0;z-index:2;cursor:pointer}#tour>div{position:absolute;left:0;right:0;bottom:0;padding:44px 22px calc(18px + max(env(safe-area-inset-bottom),14px));background:linear-gradient(#17130f00,#17130fe8 55%);text-align:center;pointer-events:none;font-size:18px;font-weight:700}
+#tour b{display:block;font-size:clamp(44px,14vw,84px);font-weight:900;line-height:1;font-variant-numeric:tabular-nums;transition:transform .25s,color .25s}#tour span{display:block}#tour #textra{font-size:15px}#tour small{display:block;margin-top:8px;font-size:15px;font-weight:500;color:#fff6e6b0}#tour.fin b{transform:scale(1.12);color:#ffcf4a}
 #lens{position:fixed;inset:0;pointer-events:none}
 .scr{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:24px calc(22px + env(safe-area-inset-right)) calc(34px + max(env(safe-area-inset-bottom),14px)) calc(22px + env(safe-area-inset-left));background:linear-gradient(#17130f00 25%,#17130fe8 72%)}
 .scr>*{max-width:520px;width:100%;margin-inline:auto}
@@ -136,6 +138,7 @@ body.cine::before,body.cine::after{transform:none}
   <button class="alt" id="change">Change car or junction</button>
   <button class="alt" id="pmute">Sound on</button>
 </div>
+<div id="tour" hidden><canvas id="tags"></canvas><div><span>Damage bill</span><b id="tbill">€0</b><span id="textra"></span><small>Tap to skip</small></div></div>
 <div class="scr" id="end" hidden>
   <div>Damage bill</div>
   <div id="bill">€0</div>
@@ -2472,6 +2475,217 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
     }
   };
 
+  // tour.js
+  var NAMES = { hatch: "Hatchback", saloon: "Saloon", coupe: "Coupe", suv: "Off-roader", van: "Van", bus: "Bus", tanker: "Fuel tanker", tram: "Tram" };
+  var eur = (n) => "€" + Math.round(n).toLocaleString("en-IE");
+  var sm = (t) => t * t * (3 - 2 * t);
+  var DIR = { S: [0, -1], C: [0, -1], N: [0, -1], E: [1, 0], W: [-1, 0] };
+  var Tour = class {
+    constructor(cars2, hits, total) {
+      this.total = total;
+      this.t = 0;
+      this.shown = 0;
+      this.sum = 0;
+      this.done = false;
+      this.hits = hits;
+      const items = [];
+      for (const c of cars2) if (c.bill > 0) items.push({ car: c, n: c.bill, name: NAMES[c.type.name], sub: c.dead ? "Blown up" : c.rolled ? "Flipped" : "Wrecked", top: Math.min(3, c.type.roof || 1.4) });
+      const left = hits.slice();
+      while (left.length) {
+        const a = left.shift(), g = [a];
+        for (let i = left.length - 1; i >= 0; i--) if (Math.hypot(left[i].x - a.x, left[i].z - a.z) < 5) g.push(...left.splice(i, 1));
+        items.push({ z: true, x: g.reduce((s, h) => s + h.x, 0) / g.length, zz: g.reduce((s, h) => s + h.z, 0) / g.length, n: g.reduce((s, h) => s + h.n, 0), name: `${g.length} zombie${g.length > 1 ? "s" : ""}`, top: 0.2 });
+      }
+      this.items = items;
+      this.extra = Math.max(0, total - items.reduce((s, i) => s + i.n, 0));
+      const mid = map.plaza ? 24 : 15, arms = { S: [], C: [], N: [], E: [], W: [] };
+      for (const i of items) {
+        const [x, z] = this.at(i), X = Math.abs(x), Z2 = Math.abs(z);
+        arms[X < mid && Z2 < mid ? "C" : Z2 >= X ? z > 0 ? "S" : "N" : x > 0 ? "E" : "W"].push({ i, x, z, d: Math.max(X, Z2) });
+      }
+      let stops = [];
+      for (const k of ["S", "C", "W", "E", "N"]) {
+        const l = arms[k].sort((a, b) => k === "S" ? b.d - a.d : a.d - b.d);
+        let g = null;
+        for (const p of l) {
+          if (!g || k !== "C" && (Math.abs(p.d - g.end) > 13 || Math.abs(p.d - g.start) > 24)) stops.push(g = { k, start: p.d, l: [], n: 0 });
+          g.end = p.d;
+          g.l.push(p);
+          g.n += p.i.n;
+        }
+      }
+      const best = [...stops].sort((a, b) => b.n - a.n).slice(0, 6);
+      stops = stops.filter((s) => best.includes(s));
+      const P = [], L = [], H2 = [], key = (p, l, hold) => {
+        P.push(p);
+        L.push(l);
+        H2.push(hold);
+      };
+      let was = null, side = 1;
+      for (const s of stops) {
+        const [ux2, uz2] = DIR[s.k], x = s.l.reduce((a, p) => a + p.x, 0) / s.l.length, z = s.l.reduce((a, p) => a + p.z, 0) / s.l.length, c = s.k === "C", back = c ? 15 : 12, up = c ? 9.5 : 7;
+        side = -side;
+        if (!was) key(new Vector3(x - ux2 * 27, 14, z - uz2 * 27), new Vector3(x, 0.5, z), 0.2);
+        else if (was !== s.k && s.k !== "C") key(new Vector3(0, 14, 0), new Vector3(ux2 * 18, 0.5, uz2 * 18), 0.15);
+        key(new Vector3(x - ux2 * back + uz2 * side * 2.6, up, z - uz2 * back + ux2 * side * 2.6), new Vector3(x, 0.7, z), c ? 1.15 : 0.75);
+        was = s.k;
+      }
+      const big = best[0], fk = big ? big.k : "C", [ux, uz] = DIR[fk], f = big && fk !== "C" ? { x: big.l.reduce((a, p) => a + p.x, 0) / big.l.length, z: big.l.reduce((a, p) => a + p.z, 0) / big.l.length } : { x: 0, z: 0 };
+      if (was && was !== fk) key(new Vector3(0, 19, 0), new Vector3(ux * 14, 0.5, uz * 14), 0);
+      key(new Vector3((ux ? f.x : 0) - ux * 15, map.plaza ? 38 : 30, (uz ? f.z : 0) - uz * 15), new Vector3(f.x, 0, f.z), 0);
+      this.finaleAt = 0;
+      this.P = P;
+      this.L = L;
+      this.T = [0];
+      for (let i = 1; i < P.length; i++) this.T.push(this.T[i - 1] + H2[i - 1] + Math.min(1.1, 0.3 + P[i].distanceTo(P[i - 1]) * 0.013));
+      const LONG = 8.5, f0 = this.T[this.T.length - 1];
+      if (f0 > LONG) this.T = this.T.map((t) => t * LONG / f0);
+      this.fly = this.T[this.T.length - 1];
+      this.finaleAt = this.fly - 0.5;
+      this.end = this.fly + 1.9;
+      this.pos = P[0].clone();
+      this.look = L[0].clone();
+      this.q = new Vector3();
+    }
+    at(i) {
+      return i.car ? [i.car.body.position.x, i.car.body.position.z] : [i.x, i.zz];
+    }
+    curve(K2, i, u, o) {
+      const a = K2[Math.max(0, i - 1)], b = K2[i], c = K2[Math.min(K2.length - 1, i + 1)], d = K2[Math.min(K2.length - 1, i + 2)], f = (k) => {
+        const p = a[k], q = b[k], r = c[k], s = d[k];
+        return q + 0.5 * u * (r - p + u * (2 * p - 5 * q + 4 * r - s + u * (3 * (q - r) + s - p)));
+      };
+      return o.set(f("x"), f("y"), f("z"));
+    }
+    step(dt, cam2, tall) {
+      this.t += dt;
+      const T = this.T;
+      let i = 0;
+      while (i < T.length - 2 && T[i + 1] <= this.t) i++;
+      const u = Math.max(0, Math.min(1, (this.t - T[i]) / (T[i + 1] - T[i] || 1))), e = u * 0.45 + sm(u) * 0.55, k = 1 - Math.exp(-8 * dt);
+      if (this.P.length > 1) {
+        this.pos.lerp(this.curve(this.P, i, e, this.q), k);
+        this.look.lerp(this.curve(this.L, i, Math.min(1, e * 1.25), this.q), k);
+      }
+      keepIn(this.pos, 1.6);
+      {
+        const m = this.last || (this.last = this.pos.clone()), d = this.pos.distanceTo(m), lim = 62 * dt;
+        if (d > lim) this.pos.copy(m.clone().lerp(this.pos, lim / d));
+        m.copy(this.pos);
+      }
+      cam2.position.copy(this.pos);
+      cam2.lookAt(this.look.x, this.look.y, this.look.z);
+      cam2.fov = tall ? 66 : 52;
+      cam2.roll = 0;
+      cam2.updateProjectionMatrix();
+      this.finale = this.t > this.finaleAt;
+      if (this.t >= this.end) this.done = true;
+      const goal = this.finale ? this.total : this.sum;
+      this.shown += (goal - this.shown) * (1 - Math.exp(-9 * dt));
+      if (Math.abs(goal - this.shown) < 60) this.shown = goal;
+    }
+    skip() {
+      if (this.finale) this.done = true;
+      else {
+        this.t = this.finaleAt;
+      }
+    }
+    draw(x, w, h, cam2, dt, ping) {
+      x.clearRect(0, 0, w, h);
+      const q = cam2.quaternion.clone().invert(), f = 1 / Math.tan(cam2.fov * Math.PI / 360), v = this.q, S = (a, b, c) => {
+        v.set(a, b, c).sub(cam2.position).applyQuaternion(q);
+        if (v.z > -1) return null;
+        return [w / 2 + v.x * f / -v.z * h / 2, h / 2 - v.y * f / -v.z * h / 2, -v.z];
+      };
+      const reach = this.finale ? 75 : 36, font = '"Saira Condensed","sans-serif-condensed","Arial Narrow",Roboto,sans-serif';
+      for (const p of this.hits) {
+        const s = S(p.x, p.y + 0.05, p.z);
+        if (!s || s[2] > reach) continue;
+        const r = Math.min(26, 520 / s[2]) * (h / 860);
+        x.lineWidth = 2;
+        x.strokeStyle = "#ff2a1c";
+        x.beginPath();
+        x.ellipse(s[0], s[1], r, r * 0.5, 0, 0, 7);
+        x.stroke();
+        x.fillStyle = "#ff2a1c";
+        x.beginPath();
+        x.arc(s[0], s[1], 2.5, 0, 7);
+        x.fill();
+      }
+      let vis = [];
+      for (const i of this.items) {
+        const [a, b] = this.at(i), y = i.car ? i.car.body.position.y - 0.5 + i.top : 0.25, s = S(a, y, b);
+        if (!s || s[2] > reach || s[0] < 8 || s[0] > w - 8 || s[1] < 60 || s[1] > h - 150) {
+          continue;
+        }
+        if (!i.on && !this.finale) {
+          i.on = this.t;
+          this.sum += i.n;
+          ping(i);
+        }
+        i.on ??= this.t;
+        vis.push([i, s]);
+      }
+      vis.sort((a, b) => b[0].n - a[0].n);
+      vis = vis.slice(0, this.finale ? 6 : 9).sort((a, b) => b[1][1] - a[1][1]);
+      const boxes = [], cards = [];
+      for (const [i, s] of vis) {
+        const a = Math.min(1, (this.t - i.on) / 0.16), l1 = i.name, l2 = eur(i.n), l3 = i.sub;
+        x.font = `700 15px ${font}`;
+        const w1 = x.measureText(l1 + (l3 ? "  " + l3 : "")).width;
+        x.font = `900 23px ${font}`;
+        const bw = Math.max(w1, x.measureText(l2).width) + 20, bh = 48;
+        let bx = Math.max(8, Math.min(w - bw - 8, s[0] - bw / 2)), by = s[1] - 34 - bh;
+        for (let n = 0; n < 12; n++) {
+          const c = boxes.find((o) => bx < o[0] + o[2] + 4 && bx + bw + 4 > o[0] && by < o[1] + bh + 4 && by + bh + 4 > o[1]);
+          if (!c) break;
+          by = c[1] - bh - 5;
+        }
+        if (by < 12) continue;
+        boxes.push([bx, by, bw]);
+        const col2 = i.z ? "#c3170f" : i.car.dead ? "#ff4a1c" : "#fff6e6", ink = i.z || i.car.dead ? "#fff6e6" : "#17130f", lx = Math.max(bx + 8, Math.min(bx + bw - 8, s[0]));
+        x.globalAlpha = a;
+        x.strokeStyle = col2;
+        x.lineWidth = 2.5;
+        x.beginPath();
+        x.moveTo(lx, by + bh);
+        x.lineTo(s[0], s[1]);
+        x.stroke();
+        x.fillStyle = col2;
+        x.beginPath();
+        x.arc(s[0], s[1], 4.5, 0, 7);
+        x.fill();
+        cards.push(() => {
+          x.globalAlpha = a;
+          const k = 1 + (1 - a) * 0.35;
+          x.save();
+          x.translate(bx + bw / 2, by + bh / 2);
+          x.scale(k, k);
+          x.fillStyle = col2;
+          x.beginPath();
+          x.roundRect ? x.roundRect(-bw / 2, -bh / 2, bw, bh, 5) : x.rect(-bw / 2, -bh / 2, bw, bh);
+          x.fill();
+          x.fillStyle = ink;
+          x.textAlign = "left";
+          x.font = `700 15px ${font}`;
+          x.fillText(l1, -bw / 2 + 10, -6);
+          if (l3) {
+            x.textAlign = "right";
+            x.globalAlpha = a * 0.75;
+            x.fillText(l3, bw / 2 - 10, -6);
+            x.globalAlpha = a;
+            x.textAlign = "left";
+          }
+          x.font = `900 23px ${font}`;
+          x.fillText(l2, -bw / 2 + 10, 17);
+          x.restore();
+        });
+      }
+      for (const c of cards) c();
+      x.globalAlpha = 1;
+    }
+  };
+
   // world.js
   var R = Math.random;
   var rnd = (a, b) => a + R() * (b - a);
@@ -4038,6 +4252,12 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
       this.nz("lowpass", 1500, 60, 2, 1.3 * k);
       this.nz("highpass", 900, 300, 0.25, 0.5);
     }
+    cash(k) {
+      if (!this.gate("m", 55)) return;
+      const f = [880, 1175, 1568][k];
+      this.tone("sine", f, f, 0.1, 0.2);
+      this.tone("sine", f * 1.5, f * 1.5, 0.22, 0.2, 0.06);
+    }
     tick(n) {
       if (!this.gate("t", 200)) return;
       this.tone("square", n > 2 ? 660 : 990, n > 2 ? 640 : 960, 0.12, 0.16);
@@ -4082,7 +4302,7 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
   var rnd4 = (a, b) => a + R4() * (b - a);
   var pick3 = (a) => a[R4() * a.length | 0];
   var clamp2 = (x, a, b) => Math.max(a, Math.min(b, x));
-  var eur = (n) => "€" + Math.round(n).toLocaleString("en-IE");
+  var eur2 = (n) => "€" + Math.round(n).toLocaleString("en-IE");
   var renderer;
   try {
     renderer = new Renderer($("c"));
@@ -4339,6 +4559,8 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
     world3.resetProps();
     for (const p of world3.props) p.trk = null;
     lens.s = [];
+    G.hits = [];
+    endTour(false);
     cine = null;
     cineCD = 0;
     document.body.classList.remove("cine");
@@ -4380,15 +4602,24 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
     say.t = 1.3;
   }
   function gain(n, what) {
-    if (G.mode !== "play" && G.mode !== "wreck") return;
+    if (G.mode !== "play" && G.mode !== "wreck") return 0;
     G.combo++;
     G.comboT = 2.6;
     const m = Math.min(10, 1 + Math.floor(G.combo / 5));
     G.score += n * m;
     G.big = Math.max(G.big, G.combo);
-    if (what) say(what, m > 1 ? `×${m} chain` : eur(n));
+    if (what) say(what, m > 1 ? `×${m} chain` : eur2(n));
     else if (G.combo % 5 === 0) say(`×${m}`, `${G.combo} in a chain`);
+    return n * m;
   }
+  var charge = (c, n, what) => {
+    const got = gain(n, what);
+    if (got) c.bill = (c.bill || 0) + got;
+  };
+  var squash = (z, n) => {
+    const got = gain(n), rag = z.rag, x = rag ? z.p[6] : z.x, zz = rag ? z.p[8] : z.z;
+    if (got) G.hits.push({ x, z: zz, y: level(x, zz), n: got });
+  };
   var SHOTS = [
     // angle from travel direction, distance, height, lens, drift
     { a: 1.45, d: 6.6, h: 0.75, f: 46, w: 0.16 },
@@ -4478,9 +4709,9 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
     G.shake = Math.max(G.shake, 1.1 * k);
     if (c.type.name === "tanker") {
       if (p.distanceTo(player.body.position) < 45) film(c, 3, 2);
-      say("Tanker blast!", eur(c.type.cost));
+      say("Tanker blast!", eur2(c.type.cost));
     }
-    gain(c.type.cost * 0.5);
+    charge(c, c.type.cost * 0.5);
     for (let i = 0; i < 8 * k; i++) fx.throwScrap(p.x, p.y + 0.6, p.z, rnd4(-9, 9), rnd4(5, 13), rnd4(-9, 9), R4() < 0.5 ? c.color : 1710618, rnd4(0.5, 1.1));
     dent2(c.mesh, V.set(0, 0.9, 0), V2.set(0, 1, 0), 0.5, 2.2);
     for (const w of c.wheels) if (R4() < 0.5) popWheel(c, w);
@@ -4512,11 +4743,11 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
       if (d < r) {
         const f = pow * (1 - d / r) + 3;
         const was = q.rag;
+        if (!was) squash(q, 1500);
         horde.hit(q, dx / d * f, f * 0.8 + 2, dz / d * f, 2, 2);
         horde.soak(q, 0.1);
         if (!was) {
           G.zed++;
-          gain(1500);
           fx.burst(px, 1, pz, dx / d * 4, 2, dz / d * 4, 8);
         }
       }
@@ -4529,7 +4760,7 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
     if (!c.scored) {
       c.scored = true;
       G.veh++;
-      gain(c.type.cost, LABEL[c.type.name]);
+      charge(c, c.type.cost, LABEL[c.type.name]);
     }
     if (c.dmg > (c.type.name === "tanker" ? 30 : c.type.name === "bus" ? 80 : c.type.name === "tram" ? 260 : 46) && !c.fire) c.fire = rnd4(1.2, 4);
   }
@@ -4673,7 +4904,8 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
           c.over = true;
           if (c !== player && c.crashed) {
             G.flipped++;
-            gain(15e3, "Flipped!");
+            c.rolled = true;
+            charge(c, 15e3, "Flipped!");
           } else if (c === player && G.mode === "play") gain(25e3, "Barrel roll!");
         }
       } else if (up > 0.8) c.over = false;
@@ -4858,7 +5090,7 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
           G.zed++;
           G.shake = Math.max(G.shake, 0.16);
           G.boost = Math.min(1, G.boost + 0.07);
-          gain(2500);
+          squash(z, 2500);
           if (R4() < 0.45) lens.add(clamp2(sp / 26, 0.5, 1.2));
         }
       }
@@ -4998,6 +5230,56 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
     if (cine) endFilm();
     film(null, 5.4, 3, 0.3);
   }
+  var tour = null;
+  var tagC = $("tags");
+  var tagX = tagC.getContext("2d");
+  function startTour() {
+    G.shake = 0;
+    lens.s = [];
+    tour = new Tour(cars, G.hits, G.score);
+    window.__dj.tour = tour;
+    $("tour").hidden = false;
+    $("tbill").textContent = "€0";
+    $("textra").textContent = "";
+    $("tour").classList.remove("fin");
+  }
+  function endTour(show) {
+    if (!tour) return;
+    tour = null;
+    $("tour").hidden = true;
+    tagX.clearRect(0, 0, tagC.width, tagC.height);
+    if (show) {
+      camPos.copy(cam.position);
+      camLook.copy(player.body.position);
+      $("end").hidden = false;
+    }
+  }
+  function tourFrame(dt) {
+    const d = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight;
+    if (tagC.width !== (w * d | 0) || tagC.height !== (h * d | 0)) {
+      tagC.width = w * d;
+      tagC.height = h * d;
+    }
+    tour.step(dt, cam, h > w);
+    tagX.setTransform(d, 0, 0, d, 0, 0);
+    tour.draw(tagX, w, h, cam, dt, (i) => snd.cash(i.z ? 0 : i.car.dead ? 2 : 1));
+    $("tbill").textContent = eur2(tour.shown);
+    if (tour.finale && !tour.rung) {
+      tour.rung = true;
+      snd.boom(0.5);
+      snd.cash(2);
+      $("tour").classList.add("fin");
+      if (tour.extra > 0) $("textra").textContent = `Includes ${eur2(tour.extra)} of street furniture and bonuses`;
+    }
+    if (tour.done) endTour(true);
+  }
+  $("tour").addEventListener("click", () => tour && tour.t > 0.4 && tour.skip());
+  addEventListener("keydown", (e) => {
+    if (tour && !e.repeat && /Space|Enter|Escape/.test(e.code)) {
+      e.preventDefault();
+      tour.skip();
+    }
+  });
   function finish() {
     endFilm();
     for (const c of cars) c.sync(0);
@@ -5011,10 +5293,11 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
       ls.set(bestKey(), G.best);
     }
     $("hud").hidden = true;
-    $("end").hidden = false;
-    $("bill").textContent = eur(G.score);
+    if (cars.some((c) => c.bill) || G.hits.length) startTour();
+    else $("end").hidden = false;
+    $("bill").textContent = eur2(G.score);
     $("medal").textContent = nb ? "New record" : G.score > 8e6 ? "City condemned" : G.score > 3e6 ? "Major incident" : G.score > 1e6 ? "Proper pile-up" : "Bit of a scrape";
-    $("stats").replaceChildren(...[["Zombies flattened", `${G.zed} of ${horde.z.length}`], ["Vehicles wrecked", `${G.veh} of ${cars.length - 1}`], ["Cars flipped", G.flipped], ["Explosions", G.booms], ["Longest chain", G.big], [`Best on ${map.name}`, eur(G.best)]].flatMap(([a, b]) => {
+    $("stats").replaceChildren(...[["Zombies flattened", `${G.zed} of ${horde.z.length}`], ["Vehicles wrecked", `${G.veh} of ${cars.length - 1}`], ["Cars flipped", G.flipped], ["Explosions", G.booms], ["Longest chain", G.big], [`Best on ${map.name}`, eur2(G.best)]].flatMap(([a, b]) => {
       const t = document.createElement("dt"), d = document.createElement("dd");
       t.textContent = a;
       d.textContent = b;
@@ -5055,7 +5338,8 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
   var orbit = 0;
   function camera(dt) {
     const p = player.body.position, v = player.body.velocity, sp = Math.hypot(v.x, v.z), tall = innerHeight > innerWidth;
-    if (cine) {
+    if (tour) tourFrame(dt);
+    else if (cine) {
       const c = cine, s = c.shot, f = c.focus, q = c.car && c.car.body.position, a = c.yaw + s.a + s.w * c.st;
       const far = q && p.distanceTo(q) > 14;
       V.set(q && !far ? (p.x + q.x) / 2 : p.x, q && !far ? (p.y + q.y) / 2 : p.y, q && !far ? (p.z + q.z) / 2 : p.z);
@@ -5120,7 +5404,7 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
     if (say.t > 0 && (say.t -= dt) <= 0) $("combo").style.opacity = 0;
     if ((hudT -= dt) > 0 || $("hud").hidden) return;
     hudT = 0.08;
-    $("score").textContent = eur(G.score);
+    $("score").textContent = eur2(G.score);
     $("tally").textContent = `${G.zed} zombie${G.zed === 1 ? "" : "s"} · ${G.veh} vehicle${G.veh === 1 ? "" : "s"}`;
     $("clock").textContent = Math.max(0, Math.ceil(G.t));
     const h = clamp2(G.hp / 100, 0, 1), i = $("hp").firstElementChild;
@@ -5369,7 +5653,7 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
       return d;
     }));
     for (const b of $("maps").children) b.setAttribute("aria-pressed", b.dataset.k === pickd.map);
-    $("mnote").textContent = map.note + (G.best ? `. Best ${eur(G.best)}` : "");
+    $("mnote").textContent = map.note + (G.best ? `. Best ${eur2(G.best)}` : "");
   }
   $("maps").replaceChildren(...Object.entries(MAPS).map(([k, m]) => {
     const b = document.createElement("button");
@@ -5765,6 +6049,10 @@ c+=em*uEm;float f=1.-exp(-pow(max(dist-25.,0.)/210.,1.35));vec3 fd=normalize(vec
   $("start").disabled = false;
   $("start").textContent = "Drive";
   window.djBack = () => {
+    if (tour) {
+      endTour(true);
+      return true;
+    }
     if (rp) {
       closeReplay();
       return true;
