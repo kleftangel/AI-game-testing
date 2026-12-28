@@ -15,4 +15,4 @@ void plAudio(void (*mix)(short *stereo, int frames)); // starts calling mix from
 void plBoost(bool on);       // extra processor speed while loading
 void plRumble(float strength, float seconds);
 void plFatal(const std::string &why); // tell the player something broke
-void plExit();
+void plQuit();

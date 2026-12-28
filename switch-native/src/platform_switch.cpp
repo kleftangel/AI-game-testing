@@ -39,7 +39,7 @@ void plAudio(void (*mix)(short *, int)) { mixer = mix; if (R_FAILED(audoutInitia
 void plBoost(bool on) { appletSetCpuBoostMode(on ? ApmCpuBoostMode_FastLoad : ApmCpuBoostMode_Normal); }
 void plRumble(float a, float s) { HidVibrationValue v[2]; for (auto &x : v) { x.amp_low = a; x.freq_low = 120; x.amp_high = a * .6f; x.freq_high = 220; } hidSendVibrationValues(vib[padIsHandheld(&pad) ? 0 : padGetStyleSet(&pad) & HidNpadStyleTag_NpadFullKey ? 2 : 1], v, 2); vibEnd = a > 0 ? plTime() + s : 0; }
 void plFatal(const std::string &why) { ErrorApplicationConfig c; errorApplicationCreate(&c, "Dead Junction has to close.", why.c_str()); errorApplicationShow(&c); }
-void plExit() {
+void plQuit() {
   if (audioOn) { audioStop = true; threadWaitForExit(&thr); threadClose(&thr); audoutStopAudioOut(); audoutExit(); }
   if (dpy != EGL_NO_DISPLAY) { eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT); if (ctx) eglDestroyContext(dpy, ctx); if (surf) eglDestroySurface(dpy, surf); eglTerminate(dpy); } romfsExit();
 }

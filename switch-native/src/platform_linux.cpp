@@ -19,5 +19,5 @@ bool plRunning() { return true; } void plSwap(int) {}
 double plTime() { if (testFixed) return testClock; timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
 Pad plPad() { return testPad; }
 std::string plData(const char *f) { const char *d = getenv("DJ_DATA"); return std::string(d ? d : "romfs") + "/" + f; } std::string plSave() { return "/tmp/dj-native-save.json"; } std::string plLog() { return "/tmp/dj-native-error.txt"; }
-void plAudio(void (*)(short *, int)) {} void plBoost(bool) {} void plRumble(float, float) {} void plExit() {}
+void plAudio(void (*)(short *, int)) {} void plBoost(bool) {} void plRumble(float, float) {} void plQuit() {}
 void plFatal(const std::string &w) { fprintf(stderr, "FATAL %s\n", w.c_str()); }
