@@ -1,0 +1,37 @@
+// Vehicle types, bodywork that dents, and the cars themselves.
+#pragma once
+#include "fx.h"
+#include "physics.h"
+#include "zombies.h"
+static const double COM = .5;
+struct Type { std::string name; double L, W, mass, cost, wr, roof, low; bool box; std::vector<float> ax; u32_ map; std::shared_ptr<Geo> geo; std::vector<u32_> weld; std::vector<float> h1, h2, h3; };
+static std::vector<Type> TYPES;
+static float hash_(double i) { double s = sin(i * 12.9898) * 43758.5453; return s - floor(s); }
+static void loadTypes(Reader &r) { TYPES.resize(r.u()); for (Type &t : TYPES) { t.name = r.s(); t.L = r.f(); t.W = r.f(); t.mass = r.f(); t.cost = r.f(); t.wr = r.f(); t.roof = r.f(); t.low = r.f(); t.box = r.u(); u32_ n = r.u(); t.ax = r.fs(n); t.map = r.u(); t.geo = std::make_shared<Geo>(); t.geo->read(r); n = r.u(); t.weld = r.us(n); if (t.box) t.low = t.roof; for (u32_ w : t.weld) { t.h1.push_back(hash_(w)); t.h2.push_back(hash_(w + 77.)); t.h3.push_back(hash_(w + 9.)); } } }
+static const Type *getType(const std::string &n) { for (Type &t : TYPES) if (t.name == n) return &t; die("no such vehicle: " + n); }
+struct Wheel { double s, x, z; bool f, on = true; double tilt = 0, toe = 0, drop = 0; };
+struct Hit { double t; V3 p, d; double depth, r, amt; bool dent; };
+struct WheelState { bool on; double tilt, toe; }; struct CarState { double t; bool dead, crashed; std::vector<WheelState> w; };
+struct Car {
+  const Type *type; int color; Mesh mesh; bool own = false; Body body; double low, speed, v0, dmg = 0, fire = 0, spin = 0, steer = 0, s = 0, pvx = 0, pvz = 0, kick = 0, fly = 0, skid = 0, lean = 0, pitch = 0, lift = 0, sig = NAN, top = 0, bill = 0; int hitN = -1; const Lane *lane; bool crashed = false, dead = false, bold, over = false, scored = false, rolled = false; std::vector<Wheel> wheels; std::vector<Hit> hits; std::vector<CarState> states; int shown = -1; Track trk{9};
+  Car(const Type *t, double x, double z, double yaw, int col, double wt, const Lane *l, double sp) : type(t), color(col), body(t->mass * wt, t->W / 2, t->low / 2, t->L / 2), low(t->low), speed(sp), v0(sp), lane(l), bold(R() < .45) {
+    mesh.geo = t->geo; mesh.mat.grit = true; mesh.mat.map = t->map; mesh.mat.tint = Col(col); mesh.cast = true; body.car = this; body.add(t->W / 2, low / 2, t->L / 2, low / 2 - COM, 0); if (!t->box) body.add(t->W * .38, .24, t->L * .24, low + .22 - COM, t->L * .08); body.p = {x, COM, z}; body.q = Quat::yaw(yaw);
+    for (float a : t->ax) for (int s = -1; s < 2; s += 2) { Wheel w; w.s = s; w.x = s * (t->W / 2 - t->wr * .33); w.z = (a - .5) * t->L; w.f = a < .4; wheels.push_back(w); } }
+  ~Car() { mesh.drop(); if (own) mesh.geo->drop(); } Car(const Car &) = delete;
+  V3 local(double x, double y, double z) const { V3 v = (V3(x, y, z) - body.p).rot(body.q.inv()); v.y += COM; return v; }
+  bool near(double x, double z, double r) const { return fabs(body.p.x - x) < r && fabs(body.p.z - z) < r; }
+  void takeOwn() { if (own) return; own = true; auto g = std::make_shared<Geo>(*mesh.geo); for (auto &b : g->vb) b = 0; g->ib = 0; g->dynamic = true; mesh.geo = g; }
+  void stainRaw(const V3 &p, double r, double amt) { takeOwn(); Geo &g = *mesh.geo; const float *a = g.a[POS].data(); float *f = g.a[AFX].data(), px = p.x, py = p.y, pz = p.z, rr = r * r; int n = g.a[POS].size() / 3; for (int i = 0; i < n; i++) { float x = a[i * 3] - px, y = a[i * 3 + 1] - py, z = a[i * 3 + 2] - pz, d = x * x + y * y + z * z; if (d < rr) f[i * 2] = std::min(.58f, f[i * 2] + (float)amt * (1 - sqrtf(d) / (float)r)); } g.dirty[AFX] = true; }
+  void undent() { if (!own) return; for (int k : {POS, NOR, AFX}) { mesh.geo->a[k] = type->geo->a[k]; mesh.geo->dirty[k] = true; } }
+  void dentRaw(const V3 &p, const V3 &dir, double depth, double r, bool rough) {
+    takeOwn(); Geo &g = *mesh.geo; float *a = g.a[POS].data(), *f = g.a[AFX].data(); const float *o = type->geo->a[POS].data(); const u32_ *w = type->weld.data(); float lim = std::min(1.1, .55 + depth), dp = depth, rf = r, px = p.x, py = p.y, pz = p.z, X = dir.x, Y = dir.y, Z = dir.z; int n = g.a[POS].size() / 3;
+    for (int k = 0; k < n; k++) { float *v = a + k * 3, dx = v[0] - px, dy = (v[1] - py) * .8f, dz = v[2] - pz, d = dx * dx + dy * dy + dz * dz; if (d > rf * rf) continue; float q = 1 - sqrtf(d) / rf, h = type->h1[k], h2 = type->h2[k], s = dp * q * (.55f + .9f * h), x = v[0] + X * s + (h2 - .5f) * dp * .28f * q, y = v[1] + Y * s + (h - .45f) * dp * .34f * q, z = v[2] + Z * s + (type->h3[k] - .5f) * dp * .28f * q; const float *b = o + k * 3; float ex = x - b[0], ey = y - b[1], ez = z - b[2], e = sqrtf(ex * ex + ey * ey + ez * ez); if (e > lim) { float c = lim / e; x = b[0] + ex * c; y = b[1] + ey * c; z = b[2] + ez * c; } v[0] = x; v[1] = std::max(.06f, y); v[2] = z; f[k * 2 + 1] = std::min(.9f, f[k * 2 + 1] + q * dp * 1.1f); }
+    g.dirty[POS] = g.dirty[AFX] = true; if (rough) return; static std::vector<float> acc; acc.assign(n * 3, 0); for (size_t t = 0; t < g.idx.size(); t += 3) { const float *A = a + g.idx[t] * 3, *B = a + g.idx[t + 1] * 3, *C = a + g.idx[t + 2] * 3; float x1 = B[0] - A[0], y1 = B[1] - A[1], z1 = B[2] - A[2], x2 = C[0] - A[0], y2 = C[1] - A[1], z2 = C[2] - A[2], nx = y1 * z2 - z1 * y2, ny = z1 * x2 - x1 * z2, nz = x1 * y2 - y1 * x2; for (int j = 0; j < 3; j++) { float *u = &acc[w[g.idx[t + j]] * 3]; u[0] += nx; u[1] += ny; u[2] += nz; } }
+    float *N = g.a[NOR].data(); for (int k = 0; k < n; k++) { const float *u = &acc[w[k] * 3]; float l = sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]); if (l > 1e-7f) { N[k * 3] = u[0] / l; N[k * 3 + 1] = u[1] / l; N[k * 3 + 2] = u[2] / l; } } g.dirty[NOR] = true; }
+  void dent(const V3 &p, const V3 &d, double depth, double r) { if (clk.on) hits.push_back({clk.t, p, d, depth, r, 0, true}); dentRaw(p, d, depth, r, false); }
+  void stain(const V3 &p, double r, double amt) { if (clk.on) hits.push_back({clk.t, p, V3(), 0, r, amt, false}); stainRaw(p, r, amt); }
+  void pushPoints(Zed &z, double dt) { // keep ragdolls outside bodywork
+    Body &b = body; Quat Q = b.q, I = Q.inv(); double hw = type->W / 2, hl = type->L / 2; for (int i = 0; i < NP; i++) { float *p = z.p + i * 3, *o = z.o + i * 3; double r = RAD[i]; V3 V = (V3(p[0], p[1], p[2]) - b.p).rot(I); V.y += COM; bool cab = !type->box && fabs(V.z - type->L * .08) < type->L * .26 && fabs(V.x) < hw * .84; double tp = cab ? low + .48 : low; if (V.y > tp + r || fabs(V.x) > hw + r || fabs(V.z) > hl + r || V.y < 0) continue;
+      double ty = tp + r - V.y, tx = hw + r - fabs(V.x), tz = hl + r - fabs(V.z), m = std::min({ty * .7, tx, tz}); bool up = m == ty * .7; if (up) V.y += ty; else if (m == tx) V.x += sgn1(V.x) * tx; else V.z += sgn1(V.z) * tz; V.y -= COM; V = V.rot(Q) + b.p; double k = up ? .12 : .75, vx = (p[0] - o[0]) * (1 - k) + b.v.x * dt * k, vy = (p[1] - o[1]) * .6 + b.v.y * dt * .3, vz = (p[2] - o[2]) * (1 - k) + b.v.z * dt * k; p[0] = V.x; p[1] = V.y; p[2] = V.z; o[0] = V.x - vx; o[1] = V.y - vy; o[2] = V.z - vz; } }
+  void sync(double dt, bool isPlayer) { Body &b = body; mesh.q = b.q; if (lean) mesh.q = b.q * Quat::xyz(pitch, 0, lean); double g = ground(b.p.x, b.p.z); lift += ((b.p.y < COM + .3 + g ? level(b.p.x, b.p.z) - g : 0) - lift) * std::min(1., dt * 14); mesh.pos = b.p + V3(0, -COM, 0).rot(b.q) + V3(0, lift, 0); mesh.place(); V3 f = V3(0, 0, -1).rot(mesh.q); spin += (f.x * b.v.x + f.z * b.v.z) / type->wr * dt * (crashed && !isPlayer ? .3 : 1); }
+};

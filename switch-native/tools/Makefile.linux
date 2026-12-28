@@ -1,0 +1,3 @@
+S=../src
+test: test.cpp $(wildcard $(S)/*)
+	$(CXX) -std=gnu++20 -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -DDJ_TEST -I$(S) test.cpp $(S)/platform_linux.cpp -o test -ldl -lpthread $(X)

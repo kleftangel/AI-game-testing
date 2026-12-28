@@ -1,0 +1,4 @@
+build/
+*.nro
+tools/out/
+tools/test
