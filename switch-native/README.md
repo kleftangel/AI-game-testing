@@ -2,7 +2,7 @@
 
 The native version, written in C++ with libnx and OpenGL ES. No browser engine or script runtime inside.
 
-GitHub builds it on every push to this branch: open **Actions**, pick the latest run, and download **DeadJunction-switch**. Copy `DeadJunction.nro` into the `switch` folder on the SD card.
+GitHub builds it on every push to this branch: the finished game is saved as `download/DeadJunction.nro`. Copy it into the `switch` folder on the SD card.
 
 To build it on a computer, install devkitPro with `switch-dev` and `switch-mesa`, then run `make` in this folder.
 

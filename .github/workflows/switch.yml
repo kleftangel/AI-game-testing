@@ -5,7 +5,7 @@ on:
     paths: ['switch-native/**', '.github/workflows/switch.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,3 +19,12 @@ jobs:
         with:
           name: DeadJunction-switch
           path: switch-native/DeadJunction.nro
+      - name: Save the finished game on this branch
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p download && cp switch-native/DeadJunction.nro download/DeadJunction.nro
+          git add -f download/DeadJunction.nro
+          git diff --cached --quiet || (git commit -m "Built DeadJunction.nro" && git push origin HEAD:switch-native)
